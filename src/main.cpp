@@ -42,6 +42,7 @@ static std::string to_string(const Value &v) {
 
 enum class TokKind {
     End, Name, Int, Float, Str,
+    StrF,
     Plus, Minus, Star, Slash, SlashSlash, Percent,
     LParen, RParen, Comma,
     Assign, PlusEq, MinusEq, StarEq, SlashEq, SlashSlashEq, PercentEq,
@@ -61,7 +62,22 @@ struct Lexer {
         skip_ws();
         if (pos>=src.size()) return {TokKind::End, ""};
         char c = src[pos];
-        // numbers
+    // f-strings: f"..." or f'...'
+    if (c=='f' && pos+1<src.size() && (src[pos+1]=='"' || src[pos+1]=='\'')){
+        char q = src[pos+1];
+        pos += 2; // skip f and opening quote
+        std::string content; content.reserve(64);
+        int depth = 0;
+        while (pos < src.size()){
+            char ch = src[pos++];
+            if (ch == '{') { depth++; content.push_back(ch); }
+            else if (ch == '}') { depth--; if (depth<0) depth=0; content.push_back(ch); }
+            else if (ch == q && depth==0) { break; }
+            else { content.push_back(ch); }
+        }
+        return {TokKind::StrF, content};
+    }
+    // numbers
         if (std::isdigit((unsigned char)c)) {
             size_t start = pos; bool has_dot=false;
             while (pos<src.size() && std::isdigit((unsigned char)src[pos])) ++pos;
@@ -125,6 +141,44 @@ struct Parser {
     const Token& peek(){ static Token e{TokKind::End, ""}; return idx<toks.size()?toks[idx]:e; }
     Token pop(){ return idx<toks.size()?toks[idx++]:Token{TokKind::End, ""}; }
     bool match(TokKind k){ if (peek().kind==k){ ++idx; return true;} return false; }
+
+    // Evaluate a sub-expression from a raw string using current environment
+    Value eval_subexpr(const std::string &expr_src){
+        Lexer sublex(expr_src);
+        std::vector<Token> subtoks;
+        while (true){ auto t = sublex.next(); subtoks.push_back(t); if (t.kind==TokKind::End) break; }
+        Parser subparser(std::move(subtoks));
+        subparser.env = env; // copy env
+        Value v = subparser.parse_expression();
+        return v;
+    }
+
+    std::string process_fstring(const std::string &tmpl){
+        std::string out; out.reserve(tmpl.size());
+        for (size_t i=0;i<tmpl.size();){
+            if (i+1<tmpl.size() && tmpl[i]=='{' && tmpl[i+1]=='{'){ out.push_back('{'); i+=2; continue; }
+            if (i+1<tmpl.size() && tmpl[i]=='}' && tmpl[i+1]=='}'){ out.push_back('}'); i+=2; continue; }
+            if (tmpl[i]=='{'){
+                size_t j=i+1; int depth=1; bool ok=false;
+                while (j<tmpl.size()){
+                    if (tmpl[j]=='{' ) depth++;
+                    else if (tmpl[j]=='}'){ depth--; if (depth==0){ ok=true; break; } }
+                    j++;
+                }
+                if (!ok){ i++; continue; }
+                std::string inner = tmpl.substr(i+1, j-(i+1));
+                // trim spaces
+                auto trim = [](std::string &s){ size_t a=0; while (a<s.size() && std::isspace((unsigned char)s[a])) ++a; size_t b=s.size(); while (b> a && std::isspace((unsigned char)s[b-1])) --b; s = s.substr(a,b-a); };
+                trim(inner);
+                Value v = eval_subexpr(inner);
+                out += to_string(v);
+                i = j+1; continue;
+            }
+            out.push_back(tmpl[i]);
+            ++i;
+        }
+        return out;
+    }
 
     Value parse_expression(){ return parse_or(); }
 
@@ -292,6 +346,7 @@ struct Parser {
                 try { return Value::make_float(std::stod(t.text)); }
                 catch (...) { return Value::make_str(t.text); }
             }
+            case TokKind::StrF: return Value::make_str(process_fstring(t.text));
             case TokKind::Str: return Value::make_str(t.text);
             case TokKind::KwTrue: return Value::make_bool(true);
             case TokKind::KwFalse: return Value::make_bool(false);
