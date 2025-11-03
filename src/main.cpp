@@ -187,7 +187,9 @@ struct Parser {
                 }
             } else if (match(TokKind::Minus)){
                 Value r = parse_mul();
-                if (v.type==Value::Type::Float || r.type==Value::Type::Float){
+                if (v.type==Value::Type::Str || r.type==Value::Type::Str){
+                    v = Value::make_none();
+                } else if (v.type==Value::Type::Float || r.type==Value::Type::Float){
                     double a = (v.type==Value::Type::Float)?v.f:(double)v.i;
                     double b = (r.type==Value::Type::Float)?r.f:(double)r.i;
                     v = Value::make_float(a-b);
@@ -220,6 +222,8 @@ struct Parser {
                         std::string out; out.reserve(r.s.size()* (size_t)std::min<long long>(times, 100000));
                         for (long long i=0;i<times;++i) out += r.s;
                         v = Value::make_str(out);
+                    } else if (v.type==Value::Type::Str || r.type==Value::Type::Str){
+                        v = Value::make_none();
                     } else if (v.type==Value::Type::Float || r.type==Value::Type::Float){
                         double a = (v.type==Value::Type::Float)?v.f:(double)v.i;
                         double b = (r.type==Value::Type::Float)?r.f:(double)r.i;
@@ -230,10 +234,12 @@ struct Parser {
                         v = Value::make_int(a*b);
                     }
                 } else if (op.kind==TokKind::Slash){
+                    if (v.type==Value::Type::Str || r.type==Value::Type::Str){ v = Value::make_none(); continue; }
                     double a = (v.type==Value::Type::Float)?v.f:(double)((v.type==Value::Type::Bool)?(v.b?1:0):v.i);
                     double b = (r.type==Value::Type::Float)?r.f:(double)((r.type==Value::Type::Bool)?(r.b?1:0):r.i);
-                    v = Value::make_float(a/b);
+                    if (b==0.0) v = Value::make_none(); else v = Value::make_float(a/b);
                 } else if (op.kind==TokKind::SlashSlash){
+                    if (v.type==Value::Type::Str || r.type==Value::Type::Str){ v = Value::make_none(); continue; }
                     long long a = (v.type==Value::Type::Bool)?(v.b?1:0):(v.type==Value::Type::Int?v.i:(long long)std::floor(v.f));
                     long long b = (r.type==Value::Type::Bool)?(r.b?1:0):(r.type==Value::Type::Int?r.i:(long long)std::floor(r.f));
                     if (b==0) b=1; // avoid crash; undefined
@@ -241,6 +247,7 @@ struct Parser {
                     if ((a^b)<0 && (a % b)) q -= 1; // floor division
                     v = Value::make_int(q);
                 } else if (op.kind==TokKind::Percent){
+                    if (v.type==Value::Type::Str || r.type==Value::Type::Str){ v = Value::make_none(); continue; }
                     long long a = (v.type==Value::Type::Bool)?(v.b?1:0):(v.type==Value::Type::Int?v.i:(long long)std::floor(v.f));
                     long long b = (r.type==Value::Type::Bool)?(r.b?1:0):(r.type==Value::Type::Int?r.i:(long long)std::floor(r.f));
                     if (b==0) b=1;
@@ -277,8 +284,14 @@ struct Parser {
     Value parse_primary(){
         Token t = pop();
         switch (t.kind){
-            case TokKind::Int: return Value::make_int(std::stoll(t.text));
-            case TokKind::Float: return Value::make_float(std::stod(t.text));
+            case TokKind::Int: {
+                try { return Value::make_int(std::stoll(t.text)); }
+                catch (...) { return Value::make_str(t.text); }
+            }
+            case TokKind::Float: {
+                try { return Value::make_float(std::stod(t.text)); }
+                catch (...) { return Value::make_str(t.text); }
+            }
             case TokKind::Str: return Value::make_str(t.text);
             case TokKind::KwTrue: return Value::make_bool(true);
             case TokKind::KwFalse: return Value::make_bool(false);
